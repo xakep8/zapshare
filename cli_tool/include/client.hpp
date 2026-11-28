@@ -3,6 +3,7 @@
 #include <array>
 #include <asio.hpp>
 #include <cstdint>
+#include <fstream>
 #include <memory>
 #include <optional>
 #include <string>
@@ -33,7 +34,8 @@ class Client : public std::enable_shared_from_this<Client> {
     Client();
 
     explicit Client(const std::string& token,
-                    const std::string& output_filename, SendBytes sendBytes);
+                    const std::string& output_filename,
+                    Transfer_t transferMetadata, SendBytes sendBytes);
 
     ~Client() = default;
 
@@ -75,6 +77,7 @@ class Client : public std::enable_shared_from_this<Client> {
     std::string m_cached_get_packet;
     SendBytes m_sendBytes;
     std::atomic<State> m_state{State::Idle};
+    std::ofstream m_outputStream;
 };
 
 bool run_client_session(const std::string& token,

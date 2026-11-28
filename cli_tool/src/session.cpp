@@ -3,7 +3,6 @@
 #include <atomic>
 #include <iostream>
 #include <stdexcept>
-#include <vector>
 
 #include "crypto/session_crypto.hpp"
 #include "utils.hpp"
@@ -347,7 +346,8 @@ void Session::setState(ConnectionState state) {
 void Session::waitUntilClosed() const {
     auto current = getState();
 
-    while (current != ConnectionState::Closed) {
+    while (current != ConnectionState::Closed ||
+           current != ConnectionState::Failed) {
         m_state.wait(current, std::memory_order_acquire);
         current = getState();
     }

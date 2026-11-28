@@ -154,8 +154,8 @@ class Sender : public BaseTemplate {
             }
 
             rtc::Description answer(sdp, type);
-            m_peerConnection->setRemoteDescription(answer);
             setState(State::AnswerReceived);
+            m_peerConnection->setRemoteDescription(answer);
         } catch (const std::exception& error) {
             std::cerr << "[Sender] Failed to apply answer: " << error.what()
                       << "\n";
@@ -217,9 +217,8 @@ class Receiver : public BaseTemplate {
                     json message = {{"type", description->typeString()},
                                     {"sdp", std::string(description.value())}};
                     std::cout << message << "\n";
-                    if (Utils::post_answer(message, secret)) {
-                        setState(State::AnswerSent);
-                    } else {
+                    setState(State::AnswerSent);
+                    if (!Utils::post_answer(message, secret)) {
                         std::cerr << "[Receiver] Answer Send Failed\n";
                         setState(State::Failed);
                     }
