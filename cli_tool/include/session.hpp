@@ -18,7 +18,8 @@ class Session : public std::enable_shared_from_this<Session> {
         WaitingHello,
         Authenticated,
         Transferring,
-        Closed
+        Closed,
+        Failed
     };
     using SendBytes = std::function<void(std::string_view)>;
     Session(SendBytes sendBytes, const std::string& file_path);

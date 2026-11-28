@@ -5,8 +5,6 @@
 #include <fstream>
 #include <iostream>
 #include <optional>
-#include <sstream>
-#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -89,11 +87,12 @@ Client::Client()
     : m_token(), m_output_filename(), m_context(), m_socket(m_context) {}
 
 Client::Client(const std::string& token, const std::string& output_filename,
-               SendBytes sendBytes)
+               Transfer_t transferMetadata, SendBytes sendBytes)
     : m_context(),
       m_socket(m_context),
       m_token(token),
       m_output_filename(output_filename),
+      m_transfer_data(transferMetadata),
       m_sendBytes(std::move(sendBytes)) {}
 
 // bool Client::run() {
@@ -132,7 +131,7 @@ std::string Client::build_get_request() const {
 std::string Client::build_ack(uint64_t next_offset) const {
     zapshare::v1::ControlPacket ack_packet;
     auto* ack = ack_packet.mutable_ack();
-    ack->set_transfer_id(m_transfer_data.id);
+    ack->set_transfer_id(m_token);
     ack->set_next_offset(next_offset);
 
     std::string bytes;
@@ -206,7 +205,7 @@ bool Client::receive_file(const udp::endpoint& endpoint) {
             }
             if (packet.has_data()) {
                 const auto& data = packet.data();
-                if (data.transfer_id() != m_transfer_data.id) {
+                if (data.transfer_id() != m_token) {
                     continue;
                 }
                 const size_t off = static_cast<size_t>(data.offset());
@@ -228,7 +227,7 @@ bool Client::receive_file(const udp::endpoint& endpoint) {
             if (packet.has_done()) {
                 const auto& done = packet.done();
 
-                if (done.transfer_id() != m_transfer_data.id) {
+                if (done.transfer_id() != m_token) {
                     continue;
                 }
 
@@ -375,7 +374,7 @@ void Client::handleHandshakePacket(const std::string& data) {
     const auto& serverHello = response.server_hello();
     if (!validate_server_hello(serverHello, m_token)) {
         setState(State::Failed);
-        throw std::runtime_error("Invalid Sender Reponse!");
+        std::cerr << "Invalid Sender Reponse!\n";
         return;
     }
 
@@ -385,7 +384,7 @@ void Client::handleHandshakePacket(const std::string& data) {
             transcript, serverHello.sender_signature(),
             serverHello.sender_identity().long_term_public_key())) {
         setState(State::Failed);
-        throw std::runtime_error("Invalid Sender Identity!");
+        std::cerr << "Invalid Sender Identity!\n";
         return;
     }
     SessionKeys keys = derive_client_keys(
@@ -393,40 +392,51 @@ void Client::handleHandshakePacket(const std::string& data) {
         serverHello.sender_identity().ephemeral_public_key());
     m_crypto.set_session_keys(keys);
 
+    m_outputStream.open(m_output_filename, std::ios::binary);
+    if (!m_outputStream) {
+        std::cerr << "Failed to open output file\n";
+        setState(State::Failed);
+        return;
+    }
+
     const std::string getRequest = build_get_request();
     const std::string encryptedRequest = m_crypto.encrypt_outgoing(getRequest);
-    m_sendBytes(encryptedRequest);
     setState(State::Receiving);
+    m_sendBytes(encryptedRequest);
 }
 
 void Client::handleControlPacket(const std::string& data) {
     std::string decryptedRequest;
     if (!m_crypto.decrypt_incoming(data, &decryptedRequest)) {
         setState(State::Failed);
-        throw std::runtime_error("Failed to decrypt ControlPacket");
+        std::cerr << "Failed to decrypt ControlPacket\n";
         return;
     }
     zapshare::v1::ControlPacket chunk;
     if (!chunk.ParseFromString(decryptedRequest)) {
         setState(State::Failed);
-        throw std::runtime_error("Failed to parse ControlPacket");
+        std::cerr << "Failed to parse ControlPacket\n";
         return;
     }
-    std::ofstream out(m_output_filename, std::ios::binary | std::ios::trunc);
-    if (!chunk.has_data()) {
+    if (chunk.has_data()) {
         const auto& packetData = chunk.data();
-        if (packetData.transfer_id() != m_transfer_data.id) {
+        if (packetData.transfer_id() != m_token) {
             setState(State::Failed);
-            throw std::runtime_error("Transfer ID message");
+            std::cerr << "Transfer ID mismatch\n";
             return;
         }
         const size_t offset = static_cast<size_t>(packetData.offset());
         const std::string& payload = packetData.payload();
 
         if (offset == m_current_offset) {
-            out.seekp(offset);
-            out.write(payload.data(),
-                      static_cast<std::streamsize>(payload.size()));
+            m_outputStream.seekp(offset);
+            m_outputStream.write(payload.data(),
+                                 static_cast<std::streamsize>(payload.size()));
+            if (!m_outputStream) {
+                std::cerr << "Failed to write output file\n";
+                setState(State::Failed);
+                return;
+            }
             m_current_offset += payload.size();
             std::cout << "Received: " << m_current_offset << " bytes"
                       << std::flush;
@@ -438,29 +448,35 @@ void Client::handleControlPacket(const std::string& data) {
 
     if (chunk.has_done()) {
         const auto& done = chunk.done();
-        if (done.transfer_id() != m_transfer_data.id) {
+        if (done.transfer_id() != m_token) {
             setState(State::Failed);
-            throw std::runtime_error("Transfer ID message");
+            std::cerr << "Transfer ID mismatch\n";
             return;
         }
 
         if (m_current_offset != done.final_size()) {
             setState(State::Failed);
-            throw std::runtime_error("Final size doesn't match");
+            std::cerr << "Final size doesn't match\n";
             return;
         }
 
-        out.flush();
-        out.close();
+        m_outputStream.flush();
+        m_outputStream.close();
+        if (!m_outputStream) {
+            std::cerr << "Failed to finish output file\n";
+            setState(State::Failed);
+            return;
+        }
 
         const std::string fileHash =
             Crypto::compute_file_hash(m_output_filename);
         if (fileHash != m_transfer_data.file_hash) {
             setState(State::Failed);
-            throw std::runtime_error("File hash mismatch.");
+            std::cerr << "File hash mismatch.\n";
             return;
         }
         send_ack(m_current_offset);
+        setState(State::Closed);
         std::cout << "\nTransfer Complete!" << std::endl;
     }
 }
@@ -490,7 +506,7 @@ void Client::setState(State state) {
 
 void Client::waitUntilClosed() const {
     auto current = getState();
-    while (current != State::Closed) {
+    while (current != State::Closed && current != State::Failed) {
         m_state.wait(current, std::memory_order_acquire);
         current = getState();
     }
@@ -515,7 +531,7 @@ void Client::start() {
 
     std::string bytes;
     handshakePacket.SerializeToString(&bytes);
+    setState(State::WaitingHello);
     m_sendBytes(bytes);
     std::cout << "Client ready. Waiting for Sender..." << std::endl;
-    setState(State::WaitingHello);
 }

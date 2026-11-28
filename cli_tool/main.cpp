@@ -34,7 +34,7 @@ int handle_get(const int argc, char* argv[]) {
     const std::string secret = argv[2];
     Transfer_t transferMetadata = Utils::get_transfer_metadata(secret);
     auto client = std::make_shared<Client>(
-        secret, transferMetadata.file_name,
+        secret, transferMetadata.file_name, transferMetadata,
         [&receiver](std::string_view data) { receiver.sendBytes(data); });
 
     receiver.onBytes(
@@ -60,6 +60,10 @@ int handle_get(const int argc, char* argv[]) {
 
     client->start();
     client->waitUntilClosed();
+    if (client->getState() == Client::State::Failed) {
+        return 1;
+    }
+    return 0;
 }
 
 int handle_send(const int argc, char* argv[]) {
