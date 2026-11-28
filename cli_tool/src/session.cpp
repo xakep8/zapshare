@@ -346,7 +346,7 @@ void Session::setState(ConnectionState state) {
 void Session::waitUntilClosed() const {
     auto current = getState();
 
-    while (current != ConnectionState::Closed ||
+    while (current != ConnectionState::Closed &&
            current != ConnectionState::Failed) {
         m_state.wait(current, std::memory_order_acquire);
         current = getState();

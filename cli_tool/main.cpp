@@ -125,6 +125,9 @@ int handle_send(const int argc, char* argv[]) {
         return 1;
     }
     session->waitUntilClosed();
+    if (session->getState() == Session::ConnectionState::Failed) {
+        return 1;
+    }
     return 0;
 }
 
