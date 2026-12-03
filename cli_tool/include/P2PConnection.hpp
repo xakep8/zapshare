@@ -22,9 +22,17 @@ namespace P2pConnection {
 class BaseTemplate {
    public:
     using BytesHandler = std::function<void(std::string)>;
+    using FailureHandler = std::function<void(const std::string&)>;
     void onBytes(BytesHandler handler) { m_onBytes = std::move(handler); }
+    void onFailure(FailureHandler failureHandler) {
+        m_onFailure = std::move(failureHandler);
+    }
 
    protected:
+    void notifyFailure(const std::string& reason) {
+        if (m_onFailureNotified.exchange(true)) return;
+        if (m_onFailure) m_onFailure(reason);
+    }
     void attachDataChannel(std::shared_ptr<rtc::DataChannel> dc) {
         m_dataChannel = std::move(dc);
         m_dataChannel->onMessage([this](rtc::message_variant message) {
@@ -39,6 +47,10 @@ class BaseTemplate {
                 m_onBytes(std::string(data, binary->size()));
             }
         });
+        m_dataChannel->onError(
+            [this](const std::string& error) { notifyFailure(error); });
+        m_dataChannel->onClosed(
+            [this]() { notifyFailure("Closing datachannel"); });
     };
 
    public:
@@ -58,6 +70,8 @@ class BaseTemplate {
     rtc::Configuration m_config;
     std::shared_ptr<rtc::DataChannel> m_dataChannel;
     std::vector<rtc::Candidate> m_candidates;
+    std::atomic<bool> m_onFailureNotified{false};
+    FailureHandler m_onFailure;
 
    public:
     BaseTemplate() = default;
@@ -100,6 +114,7 @@ class Sender : public BaseTemplate {
                 std::cout << "State: " << state << "\n";
                 if (state == rtc::PeerConnection::State::Failed) {
                     setState(State::Failed);
+                    notifyFailure("Peer connection failed\n");
                 }
             });
         m_peerConnection->onGatheringStateChange(
@@ -201,6 +216,7 @@ class Receiver : public BaseTemplate {
                 std::cout << "State: " << state << "\n";
                 if (state == rtc::PeerConnection::State::Failed) {
                     setState(State::Failed);
+                    notifyFailure("Peer connection failed\n");
                 }
             });
         m_peerConnection->onGatheringStateChange(
@@ -234,18 +250,6 @@ class Receiver : public BaseTemplate {
                 m_dataChannel->onOpen([this]() {
                     std::cout << "[RECEIVER] DataChannel Open!\n";
                     setState(State::DCOpen);
-                });
-                m_dataChannel->onError([this](const std::string& error) {
-                    std::cerr << "[Receiver] DataChannel error: " << error
-                              << "\n";
-                    setState(State::Failed);
-                });
-                m_dataChannel->onClosed([this]() {
-                    if (getState() != State::MessageReceived) {
-                        std::cerr
-                            << "[Receiver] DataChannel closed before hello\n";
-                        setState(State::Failed);
-                    }
                 });
             });
     };

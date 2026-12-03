@@ -147,28 +147,28 @@ void Session::handle_handshake_packet(const std::string& data) {
     if (hello.version() != zapshare::v1::PROTOCOL_VERSION_1) {
         send_handshake_error(zapshare::v1::ERROR_CODE_BAD_PACKET,
                              "Unsupported protocol version");
-        setState(ConnectionState::Closed);
+        setState(ConnectionState::Failed);
         return;
     }
 
     if (hello.token().empty()) {
         send_handshake_error(zapshare::v1::ERROR_CODE_INVALID_TOKEN,
                              "Missing Token!");
-        setState(ConnectionState::Closed);
+        setState(ConnectionState::Failed);
         return;
     }
 
     if (!validate_token(hello.token())) {
         send_handshake_error(zapshare::v1::ERROR_CODE_INVALID_TOKEN,
                              "Invalid Token");
-        setState(ConnectionState::Closed);
+        setState(ConnectionState::Failed);
         return;
     }
 
     if (!validate_client_hello(hello)) {
         send_handshake_error(zapshare::v1::ERROR_CODE_UNAUTHORIZED_PEER,
                              "Invalid Packet!");
-        setState(ConnectionState::Closed);
+        setState(ConnectionState::Failed);
         return;
     }
 
@@ -209,7 +209,7 @@ void Session::handle_get_request(const zapshare::v1::GetRequest& get) {
             send_control_error(get.transfer_id(),
                                zapshare::v1::ERROR_CODE_TRANSFER_NOT_FOUND,
                                "Failed to open file");
-            setState(ConnectionState::Closed);
+            setState(ConnectionState::Failed);
             return;
         }
         std::cout << "Starting the UDP transfer...." << std::endl;
@@ -251,10 +251,12 @@ void Session::handle_control_packet(const std::string& data) {
 
     std::string decrypted_control{};
     if (!m_session_crypto.decrypt_incoming(data, &decrypted_control)) {
+        setState(ConnectionState::Failed);
         return;
     }
 
     if (!packet.ParseFromString(decrypted_control)) {
+        setState(ConnectionState::Failed);
         return;
     }
 
@@ -269,7 +271,7 @@ void Session::handle_control_packet(const std::string& data) {
     }
 
     if (packet.has_error()) {
-        setState(ConnectionState::Closed);
+        setState(ConnectionState::Failed);
         return;
     }
 }

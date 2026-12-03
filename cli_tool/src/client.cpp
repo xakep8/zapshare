@@ -531,7 +531,11 @@ void Client::start() {
 
     std::string bytes;
     handshakePacket.SerializeToString(&bytes);
-    setState(State::WaitingHello);
+    State expected = State::Idle;
+    if (!m_state.compare_exchange_strong(expected, State::WaitingHello)) {
+        return;
+    }
+    m_state.notify_all();
     m_sendBytes(bytes);
     std::cout << "Client ready. Waiting for Sender..." << std::endl;
 }

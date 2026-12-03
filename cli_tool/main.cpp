@@ -40,10 +40,31 @@ int handle_get(const int argc, char* argv[]) {
     receiver.onBytes(
         [weak_client = std::weak_ptr<Client>(client)](std::string bytes) {
             if (auto client = weak_client.lock()) {
-                client->handle_packet(bytes);
+                try {
+                    client->handle_packet(bytes);
+                } catch (const std::exception& e) {
+                    std::cerr << "Receiving Failed\n" << e.what() << "\n";
+                    if (client->getState() != Client::State::Closed) {
+                        client->setState(Client::State::Failed);
+                    }
+                }
             }
         });
-    receiver.start(secret);
+    receiver.onFailure([&receiver, weak_client = std::weak_ptr<Client>(client)](
+                           const std::string& reason) {
+        receiver.setState(P2pConnection::Receiver::State::Failed);
+        auto client = weak_client.lock();
+        if (client && client->getState() != Client::State::Closed) {
+            client->setState(Client::State::Failed);
+        }
+    });
+    try {
+        receiver.start(secret);
+    } catch (const std::exception& e) {
+        std::cerr << "Receiver start failed\n" << e.what() << "\n";
+        receiver.setState(P2pConnection::Receiver::State::Failed);
+        return 1;
+    }
     while (receiver.getState() ==
            P2pConnection::Receiver::State::WaitingOffer) {
         auto offer = Utils::get_offer(secret);
@@ -57,8 +78,13 @@ int handle_get(const int argc, char* argv[]) {
         std::cerr << "Receiver connection failed\n";
         return 1;
     }
-
-    client->start();
+    try {
+        client->start();
+    } catch (const std::exception& e) {
+        std::cerr << "Start has failed\n" << e.what() << "\n";
+        client->setState(Client::State::Failed);
+        return 1;
+    }
     client->waitUntilClosed();
     if (client->getState() == Client::State::Failed) {
         return 1;
@@ -94,15 +120,36 @@ int handle_send(const int argc, char* argv[]) {
         [&sender](std::string_view bytes) { sender.sendBytes(bytes); },
         std::string(filepath));
 
-    sender.onBytes(
-        [weak_session = std::weak_ptr<Session>(session)](std::string bytes) {
-            if (auto session = weak_session.lock()) {
+    sender.onBytes([weak_session =
+                        std::weak_ptr<Session>(session)](std::string bytes) {
+        if (auto session = weak_session.lock()) {
+            try {
                 session->handle_packet(bytes);
+            } catch (const std::exception& e) {
+                std::cerr << "Sending Failed\n" << e.what() << "\n";
+                if (session->getState() != Session::ConnectionState::Closed) {
+                    session->setState(Session::ConnectionState::Failed);
+                }
             }
-        });
+        }
+    });
+    sender.onFailure([&sender, weak_session = std::weak_ptr<Session>(session)](
+                         const std::string& reason) {
+        sender.setState(P2pConnection::Sender::State::Failed);
+        auto session = weak_session.lock();
+        if (session &&
+            session->getState() != Session::ConnectionState::Closed) {
+            session->setState(Session::ConnectionState::Failed);
+        }
+    });
     session->start();
-    sender.start(transfer.token);
-
+    try {
+        sender.start(transfer.token);
+    } catch (const std::exception& e) {
+        std::cerr << "Sender start failed\n" << e.what() << "\n";
+        sender.setState(P2pConnection::Sender::State::Failed);
+        return 1;
+    }
     if (!sender.waitUntil(P2pConnection::Sender::State::OfferSent)) {
         std::cerr << "Offer creation or publishing failed\n";
         return 1;
