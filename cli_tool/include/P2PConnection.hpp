@@ -69,7 +69,6 @@ class BaseTemplate {
     std::shared_ptr<rtc::PeerConnection> m_peerConnection;
     rtc::Configuration m_config;
     std::shared_ptr<rtc::DataChannel> m_dataChannel;
-    std::vector<rtc::Candidate> m_candidates;
     std::atomic<bool> m_onFailureNotified{false};
     FailureHandler m_onFailure;
 
@@ -92,7 +91,6 @@ class Sender : public BaseTemplate {
     };
 
    private:
-    std::function<void()> m_onOfferSent;
     std::atomic<State> m_state{State::PreparingOffer};
 
    public:
@@ -102,9 +100,6 @@ class Sender : public BaseTemplate {
         m_state.store(state, std::memory_order_release);
         m_state.notify_all();
     }
-    void onOfferSent(std::function<void()> callback) {
-        m_onOfferSent = std::move(callback);
-    };
     void start(const std::string& secret) {
         setState(State::PreparingOffer);
         m_config.iceServers.emplace_back("stun.l.google.com", 19302);
@@ -128,9 +123,6 @@ class Sender : public BaseTemplate {
                     std::cout << message << "\n";
                     if (Utils::post_offer(message, secret)) {
                         setState(State::OfferSent);
-                        if (m_onOfferSent) {
-                            m_onOfferSent();
-                        }
                     } else {
                         std::cerr << "[Sender] Offer Send Failed\n";
                         setState(State::Failed);
@@ -139,7 +131,6 @@ class Sender : public BaseTemplate {
             });
         m_peerConnection->onLocalCandidate([this](rtc::Candidate candidate) {
             std::cout << "Candidate Found: " << candidate << "\n";
-            m_candidates.push_back(candidate);
         });
         attachDataChannel(m_peerConnection->createDataChannel("zapshare"));
         m_dataChannel->onOpen([this]() {
@@ -197,7 +188,6 @@ class Receiver : public BaseTemplate {
         PreparingAnswer,
         AnswerSent,
         DCOpen,
-        MessageReceived,
         Failed
     };
 
@@ -242,7 +232,6 @@ class Receiver : public BaseTemplate {
             });
         m_peerConnection->onLocalCandidate([this](rtc::Candidate candidate) {
             std::cout << "Candidate Found: " << candidate << "\n";
-            m_candidates.push_back(candidate);
         });
         m_peerConnection->onDataChannel(
             [this](std::shared_ptr<rtc::DataChannel> channel) {
@@ -289,10 +278,6 @@ class Receiver : public BaseTemplate {
             current = getState();
         }
         return true;
-    }
-    State waitForStateChange(State observed) const {
-        m_state.wait(observed, std::memory_order_acquire);
-        return getState();
     }
 };
 }  // namespace P2pConnection

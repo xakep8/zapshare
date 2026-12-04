@@ -67,11 +67,6 @@ void Session::start() {
     std::cout << "Session ready. Waiting for peer..." << std::endl;
 }
 
-bool Session::is_closed() const {
-    const auto state = getState();
-    return state == ConnectionState::Closed;
-}
-
 void Session::handle_packet(const std::string& data) {
     const auto state = getState();
     if (state == ConnectionState::Closed) return;
@@ -201,9 +196,6 @@ void Session::handle_handshake_packet(const std::string& data) {
 void Session::handle_get_request(const zapshare::v1::GetRequest& get) {
     const auto state = getState();
     if (state == ConnectionState::Authenticated) {
-        m_file_id = m_transfer_metadata.id.empty()
-                        ? m_transfer_metadata.file_name
-                        : m_transfer_metadata.id;
         m_file = std::ifstream(m_file_path, std::ifstream::binary);
         if (!m_file.is_open()) {
             send_control_error(get.transfer_id(),

@@ -6,23 +6,9 @@
 #include "client.hpp"
 #include "crypto.hpp"
 #include "error.hpp"
-#include "include/P2PConnection.hpp"
-#include "include/utils.hpp"
-#include "server.hpp"
 #include "session.hpp"
 #include "types.h"
 #include "utils.hpp"
-
-using json = nlohmann::json;
-
-void start_server(const std::string& file_path,
-                  const std::string& transfer_id) {
-    asio::io_context io;
-    Server s(io, 5173, file_path);
-    // Server run will poll for signal and then start
-    s.run(transfer_id);
-    io.run();
-}
 
 int handle_get(const int argc, char* argv[]) {
     if (argc < 3) {

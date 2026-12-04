@@ -7,7 +7,6 @@
 #include <string>
 
 namespace Crypto {
-inline std::string generate_token() { return ""; }
 
 inline std::string compute_file_hash(const std::string_view& path) {
     std::ifstream file(std::string(path), std::ifstream::binary);
@@ -32,7 +31,8 @@ inline std::string compute_file_hash(const std::string_view& path) {
 
     std::stringstream ss;
     for (int i = 0; i < SHA256_DIGEST_LENGTH; ++i) {
-        ss << std::hex << std::setw(2) << std::setfill('0') << static_cast<int>(hash[i]);
+        ss << std::hex << std::setw(2) << std::setfill('0')
+           << static_cast<int>(hash[i]);
     }
     return ss.str();
 }
